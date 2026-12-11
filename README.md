@@ -2,6 +2,10 @@
 
 A Linux/WSL2 intelligence device, model-backed read-only filesystem, and C++20 pointer library. The intelligence service delegates inference to an existing local llama-server; the GPU runtime remains in userspace. No vendor GPU dependency in the kernel module.
 
+## Design direction
+
+See [intelligence addresses and storage-aware residency](docs/intelligence-addresses-and-residency.md) for the Axon/Astro integration roadmap and the minimal, dependency-free sector address planner. The roadmap is not yet a live capability resolver.
+
 ## Architecture
 
 ```
