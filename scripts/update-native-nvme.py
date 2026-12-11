@@ -15,14 +15,23 @@ def main():
     p.add_argument("--provider",default="vulkan-nvme")
     p.add_argument("--worker",type=Path,help="Explicit Linux-visible path to the new Windows executable")
     p.add_argument("--fast",action="store_true",help="Disable optional GPU readback after hardware qualification")
-    p.add_argument("--pool-mib",type=int,default=0,help="Explicit bounded idle allocation pool (0 disables)")
-    p.add_argument("--chunk-kib",type=int,choices=(1024,2048,4096,8192,16384,32768,65536),default=8192)
+    p.add_argument("--pool-mib",type=int,default=None,help="Explicit bounded idle allocation pool (0 disables)")
+    p.add_argument("--chunk-kib",type=int,choices=(1024,2048,4096,8192,16384,32768,65536),default=None)
     p.add_argument("--depth",type=int,default=None)
     p.add_argument("--large-io",action="store_true",help="Select separately built experimental worker")
-    p.add_argument("--inflight-mib",type=int,choices=(64,128,256),default=64)
+    p.add_argument("--inflight-mib",type=int,choices=(64,128,256),default=None)
+    p.add_argument("--profile",choices=("baseline","balanced","tuned"),help="16 MiB requests with QD4/64, QD8/128, or QD16/256 MiB; based on R: hardware sweep")
     a=p.parse_args()
+    if a.profile:
+        if a.large_io or any(v is not None for v in (a.chunk_kib,a.depth,a.inflight_mib)):
+            p.error("profile cannot be combined with explicit queue settings or --large-io")
+        a.chunk_kib=16384
+        a.depth,a.inflight_mib={"baseline":(4,64),"balanced":(8,128),"tuned":(16,256)}[a.profile]
+    if a.pool_mib is None:a.pool_mib=4096 if a.profile else 0
+    if a.chunk_kib is None:a.chunk_kib=8192
+    if a.inflight_mib is None:a.inflight_mib=64
     if not 0<=a.pool_mib<=65536:p.error("pool-mib must be 0..65536")
-    if not a.large_io and (a.chunk_kib>16384 or a.inflight_mib!=64):p.error("large requests or a larger budget require --large-io")
+    if not a.large_io and a.chunk_kib>16384:p.error("requests above 16 MiB require --large-io")
     budget=a.inflight_mib*1024
     depth=a.depth if a.depth is not None else min(32,budget//a.chunk_kib)
     if not 1<=depth<=32 or depth*a.chunk_kib>budget:p.error("queue exceeds selected in-flight budget")
@@ -33,11 +42,14 @@ def main():
     if len(old)>2:p.error("custom provider command: edit manually")
     if a.worker is None:
         # Only rewrite a known IntelligenceFS build directory.
-        path,count=re.subn(r"/(?:worker-vulkan-nvme(?:-[0-9a-f]{7})?|(?:nv|li|li2)-[0-9a-f]{7})/", "/li2-8952f00/" if a.large_io else "/nv-8952f00/",old[0],count=1)
+        path,count=re.subn(r"/(?:worker-vulkan-nvme(?:-[0-9a-f]{7})?|(?:nv|li|li2)-[0-9a-f]{7})/", "/li2-8952f00/" if a.large_io else "/nv-47b8a58/",old[0],count=1)
         if count!=1:p.error("custom executable path: supply --worker")
         a.worker=Path(path)
     if not a.worker.is_absolute() or not a.worker.is_file():
         p.error(f"new worker not found: {a.worker}; build first or supply --worker")
+    # Known previous baseline/experimental v1 executables cannot honor 256 MiB.
+    if not a.large_io and a.inflight_mib>64 and re.search(r"/(?:worker-vulkan-nvme(?:-[0-9a-f]{7})?|nv-8952f00|li-8952f00)/",str(a.worker)):
+        p.error("old worker cannot honor requested budget; select the new worker")
     provider["command"]=[str(a.worker),str(a.pool_mib)]
     provider.setdefault("environment",{}).update({
         "WDS_LLAMA_VULKAN_BAR":"1",

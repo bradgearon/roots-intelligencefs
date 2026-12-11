@@ -3,7 +3,7 @@
   "providers": {
     "vulkan-nvme": {
       "command": [
-        "/mnt/c/Users/bradg/AppData/Local/Roots/intelligencefs/nv-8952f00/bin/Release/roots-native-worker.exe",
+        "/mnt/c/Users/bradg/AppData/Local/Roots/intelligencefs/nv-47b8a58/bin/Release/roots-native-worker.exe",
         "0"
       ],
       "environment": {
@@ -15,7 +15,8 @@
         "WDS_NVME_CHUNK_KIB": "8192",
         "WDS_NVME_QUEUE_DEPTH": "8",
         "WDS_NVME_METADATA_CACHE": "1",
-        "WDS_NVME_TRACE": "0"
+        "WDS_NVME_TRACE": "0",
+        "WDS_NVME_INFLIGHT_MIB": "64"
       }
     }
   },

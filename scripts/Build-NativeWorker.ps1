@@ -11,7 +11,7 @@ param(
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
 $pin='8642541b255bfb5dc39cd351a178be09013a55d6'
-$rootsPin='8952f0063018c0e3b491a99db6fa0a61f2b810cc'
+$rootsPin=if($LargeIo){'8952f0063018c0e3b491a99db6fa0a61f2b810cc'}else{'47b8a58d5c988e0aa2dde0a1eed989b1da9eb5ae'}
 $rootsShort=$rootsPin.Substring(0,7)
 if($Nvme -and $Backend -ne 'Vulkan'){throw 'NVMe requires Vulkan.'}
 if($LargeIo -and !$Nvme){throw 'LargeIo requires -Nvme.'}
@@ -74,10 +74,19 @@ $large=if($LargeIo){'ON'}else{'OFF'}
 $vulkan=if($Backend -eq 'Vulkan'){'ON'}else{'OFF'}
 $cuda=if($Backend -eq 'Cuda'){'ON'}else{'OFF'}
 $pool=if($Nvme){'ON'}else{'OFF'}
-cmake -S (Join-Path $repo 'native/runtime') -B $Build "-DLLAMA_SOURCE=$Source" "-DGGML_VULKAN=$vulkan" "-DGGML_CUDA=$cuda" "-DROOTS_NVME_POOL=$pool" "-DROOTS_LARGE_IO=$large" -DGGML_NATIVE=OFF -DBUILD_SHARED_LIBS=ON
+$queueTest=if($Nvme -and !$LargeIo){Join-Path $RootsSource 'native/windows-nvme-bar/overlapped-queue-check.cpp'}else{''}
+cmake -S (Join-Path $repo 'native/runtime') -B $Build "-DLLAMA_SOURCE=$Source" "-DGGML_VULKAN=$vulkan" "-DGGML_CUDA=$cuda" "-DROOTS_NVME_POOL=$pool" "-DROOTS_LARGE_IO=$large" "-DROOTS_NVME_QUEUE_TEST_SOURCE=$queueTest" -DGGML_NATIVE=OFF -DBUILD_SHARED_LIBS=ON
 Check 'Worker configuration failed'
 cmake --build $Build --config Release --target roots-native-worker --parallel $Jobs
 Check 'Worker build failed'
+if($Nvme -and !$LargeIo){
+    cmake --build $Build --config Release --target roots-nvme-queue-check --parallel $Jobs
+    Check 'Pinned NVMe queue test build failed'
+    $testExe=Join-Path $Build 'bin/Release/roots-nvme-queue-check.exe'
+    if(!(Test-Path $testExe)){$testExe=Join-Path $Build 'bin/roots-nvme-queue-check.exe'}
+    & $testExe
+    Check 'Pinned NVMe queue test failed'
+}
 if($LargeIo){
     cmake --build $Build --config Release --target roots-large-io-check --parallel $Jobs
     Check 'Large IO queue test build failed'
