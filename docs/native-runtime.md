@@ -157,6 +157,46 @@ If the nested `vulkan-shaders-gen` CMake compiler test fails with `FTK1011` on `
 
 ## Experimental large requests (separate worker)
 
-`Build-NativeWorker.ps1 -Backend Vulkan -Nvme -LargeIo` builds `li-8952f00`, leaving `nv-8952f00` intact. A checked overlay on the pinned queue header raises only the experimental worker's packed request cap to 64 MiB and permits a selected 64/128 MiB in-flight bound; ordinary/private-sector defaults remain unchanged. The build runs an ordinary-file queue correctness test; physical GPU and NVMe qualification still require hardware. No other upstream revision is changed.
+`Build-NativeWorker.ps1 -Backend Vulkan -Nvme -LargeIo` builds `li2-8952f00`, leaving `nv-8952f00` and the earlier `li-8952f00` intact. A checked overlay on the pinned queue header raises only the experimental worker's packed request cap to 64 MiB and permits a selected 64/128/256 MiB in-flight bound; ordinary/private-sector defaults remain unchanged. The build runs an ordinary-file queue correctness test; physical GPU and NVMe qualification still require hardware. No other upstream revision is changed.
 
 Use the WSL catalog updater with `--large-io --chunk-kib 32768 --depth 4 --inflight-mib 128 --pool-mib 4096` for verified-first testing. After checking all eligible bytes are unbuffered and verified, and comparing model output, add `--fast`. Restart the service after each configuration change and wait until its socket is available. Test 16 MiB/QD4/64 MiB, 32 MiB/QD2/64 MiB, 64 MiB/QD1/64 MiB, 32 MiB/QD4/128 MiB and 64 MiB/QD2/128 MiB on the same experimental binary. Log configured/effective chunk, depth, in-flight bytes, coverage, failures and native load times. Repeat each configuration in shuffled order. Restore the baseline with `python3 scripts/update-native-nvme.py --chunk-kib 16384 --depth 4 --pool-mib 4096 --fast` and restart. Larger requests may be rejected by the storage stack or perform worse; do not select a winner from an unverified or fallback run.
+
+
+### Fixed 16 MiB request, expanded queue-depth sweep
+
+The WSL broker starts a Windows native worker; systemd is not itself
+the NVMe/GPU transfer implementation. In the earlier fast log the
+worker actually loaded 4,064,368,808 unbuffered candidate bytes in
+1034.430 ms at 16 MiB/QD4, with 245 requests, 64 MiB in flight, zero
+fallback bytes and 1376.241 ms native load. Restarting the daemon
+destroys the worker and its process-local allocation/metadata caches.
+The 5–8 ms resident prefetches do not transfer weights.
+
+Build the v2 experimental worker separately on Windows:
+
+    .\scripts\Build-NativeWorker.ps1 -Backend Vulkan -Nvme -LargeIo
+
+The catalog updater selects li2-8952f00 when --large-io is set. Supply
+--worker for a custom build location. All model mappings are retained
+and the previous config is backed up. In WSL compare these three
+settings using the same new binary and unchanged model path:
+
+    python3 scripts/update-native-nvme.py --large-io --chunk-kib 16384 --depth 4 --inflight-mib 64 --pool-mib 4096
+    python3 scripts/update-native-nvme.py --large-io --chunk-kib 16384 --depth 8 --inflight-mib 128 --pool-mib 4096
+    python3 scripts/update-native-nvme.py --large-io --chunk-kib 16384 --depth 16 --inflight-mib 256 --pool-mib 4096
+
+Apply ONE configuration at a time, restart the service, and prefetch.
+Run verified first and compare output; after hardware qualification,
+repeat each with --fast, using several fresh-process runs in varied
+order. The queue log must contain the requested chunk, configured and
+effective depth, inflight_budget_bytes and inflight_limit_bytes; the
+new peak_pending_bytes field measures the maximum actual pending
+request bytes (not necessarily the upper bound). A configuration
+with rejected or fallback reads is not a valid performance winner.
+Use journalctl -u roots-llmd-$(id -u) -o cat -n 200 for the most
+recent load. The build runs a 257 MiB ordinary-file byte equality,
+depth/budget limit and failure/drain/reuse test. This is not physical
+GPU qualification. No larger default or automatic tuning is imposed.
+The pinned upstream residency benchmark is from the original adapter
+and retains its 64 MiB qualification limit; use the updated main Roots
+benchmark for expanded-budget full-engine comparisons.

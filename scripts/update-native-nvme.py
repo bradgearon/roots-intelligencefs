@@ -19,7 +19,7 @@ def main():
     p.add_argument("--chunk-kib",type=int,choices=(1024,2048,4096,8192,16384,32768,65536),default=8192)
     p.add_argument("--depth",type=int,default=None)
     p.add_argument("--large-io",action="store_true",help="Select separately built experimental worker")
-    p.add_argument("--inflight-mib",type=int,choices=(64,128),default=64)
+    p.add_argument("--inflight-mib",type=int,choices=(64,128,256),default=64)
     a=p.parse_args()
     if not 0<=a.pool_mib<=65536:p.error("pool-mib must be 0..65536")
     if not a.large_io and (a.chunk_kib>16384 or a.inflight_mib!=64):p.error("large requests or a larger budget require --large-io")
@@ -33,7 +33,7 @@ def main():
     if len(old)>2:p.error("custom provider command: edit manually")
     if a.worker is None:
         # Only rewrite a known IntelligenceFS build directory.
-        path,count=re.subn(r"/(?:worker-vulkan-nvme(?:-[0-9a-f]{7})?|(?:nv|li)-[0-9a-f]{7})/", "/li-8952f00/" if a.large_io else "/nv-8952f00/",old[0],count=1)
+        path,count=re.subn(r"/(?:worker-vulkan-nvme(?:-[0-9a-f]{7})?|(?:nv|li|li2)-[0-9a-f]{7})/", "/li2-8952f00/" if a.large_io else "/nv-8952f00/",old[0],count=1)
         if count!=1:p.error("custom executable path: supply --worker")
         a.worker=Path(path)
     if not a.worker.is_absolute() or not a.worker.is_file():

@@ -19,13 +19,13 @@ if($ResidencyCheck -and !$Nvme){throw 'ResidencyCheck requires -Nvme.'}
 $flavor=if($Nvme){"nvme-$rootsShort"}else{'stock'}
 $root=Join-Path $env:LOCALAPPDATA 'Roots\intelligencefs'
 if(!$Source){
-    if($LargeIo){$Source=Join-Path $root "llama-li-$rootsShort"}
+    if($LargeIo){$Source=Join-Path $root "llama-li2-$rootsShort"}
     else{$Source=Join-Path $root "llama-b11960-$flavor-source"}
 }
 # Keep Visual Studio's nested shader-generator FileTracker paths short.
 # Sources and the previous working worker remain in their original directories.
 if(!$Build){
-    if($LargeIo){$Build=Join-Path $root "li-$rootsShort"}
+    if($LargeIo){$Build=Join-Path $root "li2-$rootsShort"}
     elseif($Nvme){$Build=Join-Path $root "nv-$rootsShort"}
     else{$Build=Join-Path $root ("worker-"+$Backend.ToLowerInvariant()+"-"+$flavor)}
 }
@@ -63,10 +63,12 @@ if($Nvme){
     if((Test-Path $stamp) -or (git -C $Source status --porcelain)){throw 'Stock build requires clean upstream source.'}
 }
 if($Nvme){
-    $largeStamp=Join-Path $Source '.roots-large-io-v1'
+    $largeStamp=Join-Path $Source '.roots-large-io-v2'
+    $oldLargeStamp=Join-Path $Source '.roots-large-io-v1'
     if($LargeIo){
+        if(Test-Path $oldLargeStamp){throw 'Use a fresh v2 experimental source directory; the v1 build remains intact.'}
         & (Join-Path $PSScriptRoot 'Apply-LargeNvmeIo.ps1') -Source $Source -RootsSource $RootsSource
-    }elseif(Test-Path $largeStamp){throw 'Experimental source requires -LargeIo; use separate baseline source.'}
+    }elseif((Test-Path $largeStamp) -or (Test-Path $oldLargeStamp)){throw 'Experimental source requires -LargeIo; use separate baseline source.'}
 }
 $large=if($LargeIo){'ON'}else{'OFF'}
 $vulkan=if($Backend -eq 'Vulkan'){'ON'}else{'OFF'}
