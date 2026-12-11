@@ -11,7 +11,7 @@ cd U:\root-fs
 .\scripts\Build-NativeWorker.ps1 -Backend Vulkan -Nvme
 ```
 
-The script checks out upstream llama.cpp b11960 (`8642541b255bfb5dc39cd351a178be09013a55d6`) into an independent source tree. It obtains Roots `feature/windows-native-gds` at `d8657352b7253aefe53e48ee20995755a198830d` and applies only `Apply-LlamaVulkanBar.ps1`. This preserves the v5 sector batching, request tuning and explicit allocation pool API, without the Quest/KV/append/CUDA DirectStorage patches. Roots repository access may require your existing Git credentials; `-RootsSource` accepts a clean checkout at the exact pin. The build uses libllama and GGML, not llama-common, llama-server or HTTP. Do not mix DLLs from older builds.
+The script checks out upstream llama.cpp b11960 (`8642541b255bfb5dc39cd351a178be09013a55d6`) into an independent source tree. It obtains Roots `feature/windows-native-gds` at `8952f0063018c0e3b491a99db6fa0a61f2b810cc` and applies only `Apply-LlamaVulkanBar.ps1`. This preserves the v5 sector batching, request tuning and explicit allocation pool API, without the Quest/KV/append/CUDA DirectStorage patches. Roots repository access may require your existing Git credentials; `-RootsSource` accepts a clean checkout at the exact pin. The build uses libllama and GGML, not llama-common, llama-server or HTTP. Do not mix DLLs from older builds.
 
 Build a stock alternative with `.\scripts\Build-NativeWorker.ps1 -Backend Vulkan` (or `-Backend Cuda` / `-Backend Cpu`). Separate source/build directories are used. Keep the binary and its matching DLLs together. The script prints the executable location; the WSL config must match it.
 
@@ -111,3 +111,42 @@ The top-level Linux test suite includes a dependency-free native mock worker to 
 ## Troubleshooting build language level
 
 The pinned upstream b11960 llama.cpp sources require C++17 semantics for `u8` literals. IntelligenceFS now configures the upstream subdirectory with C++17 and restores C++20 for its own worker/backend targets. If upgrading from the initial native worker build, pull master and rerun the same Build-NativeWorker.ps1 command. Keep the existing source and build directories: CMake regenerates the project and recompiles affected objects; previously generated Vulkan shaders should be reusable. Do not edit upstream chat source or remove the NVMe adapter to fix C2664/C2280 char8_t errors.
+
+## Tuned NVMe upgrade (8952f00)
+
+The new build uses revision-specific source and binary directories (`worker-vulkan-nvme-8952f00`) so the previously working NVMe executable is retained. It pulls the latest pinned adapter, including v7 allocation retirement, 8 MiB/QD8 packed-stream defaults and the guarded exact-prefix GGUF metadata/tokenizer cache. The metadata cache requires an explicit pool session and supports only the audited tokenizer types and eligible model files. These changes do not bypass disk reads or reuse old model weights. Pool size is an idle allocation budget, not the total GPU memory limit.
+
+On Windows:
+
+```powershell
+.\scripts\Build-NativeWorker.ps1 -Backend Vulkan -Nvme
+```
+
+In WSL, preserve the current catalog and switch only the provider to the new executable and settings:
+
+```bash
+python3 scripts/update-native-nvme.py --pool-mib 4096
+sudo systemctl restart roots-llmd-$(id -u)
+./build/roots-think --capability intelligence.chat --prefetch
+./build/roots-think 'Select ten nouns.'
+```
+
+This profile keeps GPU readback verification enabled. Once coverage and correct output have been verified on the actual GPU/model, explicitly choose the fast profile:
+
+```bash
+python3 scripts/update-native-nvme.py --pool-mib 4096 --fast
+sudo systemctl restart roots-llmd-$(id -u)
+./build/roots-think --capability intelligence.chat --prefetch
+```
+
+Use `--pool-mib 0` to avoid retaining idle GPU capacity; this also disables session metadata caching. Use `--chunk-kib 4096 --depth 16` for the nearly tied R: configuration. The default 8192 KiB/QD8 and all overrides are limited to 64 MiB in flight. Fast mode disables optional full GPU readback, not IO completion/bounds checks or fallback. It does not establish a physical peer DMA path. Do not claim a particular measured throughput until the new worker has been tested.
+
+For same-process verified-first fast-reload qualification without any llama-server, build the optional upstream test executable:
+
+```powershell
+.\scripts\Build-NativeWorker.ps1 -Backend Vulkan -Nvme -ResidencyCheck
+$root = Join-Path $env:LOCALAPPDATA 'Roots/intelligencefs'
+python "$root/roots-nvme-8952f00/tests/vulkan-residency-check.py" --engine "$root/worker-vulkan-nvme-8952f00/bin/Release/roots-vulkan-residency-check.exe" --model 'R:\models\llm\gemma-4-E4B-it-Q6_K.gguf' --device Vulkan0 --pool-mib 4096 --pool-only --fast-reloads
+```
+
+Use your actual path. Stop the IntelligenceFS broker before this independent benchmark to release VRAM. The upstream test checks unbuffered candidate coverage and repeat token parity; its result is not an IntelligenceFS end-to-end benchmark. To observe the worker itself, check `journalctl -u roots-llmd-$(id -u)` for `WDS Vulkan storage v2`, `WDS Vulkan NVMe timing`, `WDS Vulkan NVMe queue`, `WDS Vulkan metadata cache`, and `Roots native load_ms`. Calculate useful unbuffered GB/s as unbuffered_bytes / (unbuffered_ms * 1e6); distinguish this from full load time and readback time. A 4.064 GB eligible weight transfer at 4.6 GB/s is approximately 884 ms, not total time to first token. The catalog updater creates a private backup; restore it and restart the broker to revert to the old binary/profile. The worker ABI and kernel/socket interface are unchanged.

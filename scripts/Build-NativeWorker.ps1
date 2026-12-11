@@ -1,6 +1,7 @@
 param(
     [ValidateSet('Vulkan','Cuda','Cpu')][string]$Backend='Vulkan',
     [switch]$Nvme,
+    [switch]$ResidencyCheck,
     [string]$Source,
     [string]$Build,
     [string]$RootsSource,
@@ -9,9 +10,11 @@ param(
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
 $pin='8642541b255bfb5dc39cd351a178be09013a55d6'
-$rootsPin='d8657352b7253aefe53e48ee20995755a198830d'
+$rootsPin='8952f0063018c0e3b491a99db6fa0a61f2b810cc'
+$rootsShort=$rootsPin.Substring(0,7)
 if($Nvme -and $Backend -ne 'Vulkan'){throw 'NVMe requires Vulkan.'}
-$flavor=if($Nvme){'nvme'}else{'stock'}
+if($ResidencyCheck -and !$Nvme){throw 'ResidencyCheck requires -Nvme.'}
+$flavor=if($Nvme){"nvme-$rootsShort"}else{'stock'}
 $root=Join-Path $env:LOCALAPPDATA 'Roots\intelligencefs'
 if(!$Source){$Source=Join-Path $root "llama-b11960-$flavor-source"}
 if(!$Build){$Build=Join-Path $root ("worker-"+$Backend.ToLowerInvariant()+"-"+$flavor)}
@@ -26,7 +29,7 @@ if($actual -ne $pin){throw 'Wrong llama.cpp revision; use separate pinned source
 $stamp=Join-Path $Source '.roots-intelligencefs-nvme'
 if($Nvme){
     if(!$RootsSource){
-        $RootsSource=Join-Path $root 'roots-nvme-d865735'
+        $RootsSource=Join-Path $root "roots-nvme-$rootsShort"
         if(!(Test-Path $RootsSource)){
             git clone --no-checkout --filter=blob:none --single-branch --branch feature/windows-native-gds https://github.com/bradgearon/roots.git $RootsSource
             Check 'Roots clone failed'
@@ -52,8 +55,13 @@ cmake -S (Join-Path $repo 'native/runtime') -B $Build "-DLLAMA_SOURCE=$Source" "
 Check 'Worker configuration failed'
 cmake --build $Build --config Release --target roots-native-worker --parallel $Jobs
 Check 'Worker build failed'
+if($ResidencyCheck){
+    cmake --build $Build --config Release --target roots-vulkan-residency-check --parallel $Jobs
+    Check 'Residency check build failed'
+}
 $exe=Join-Path $Build 'bin/Release/roots-native-worker.exe'
 if(!(Test-Path $exe)){$exe=Join-Path $Build 'bin/roots-native-worker.exe'}
 if(!(Test-Path $exe)){throw 'Worker executable not found'}
+if($Nvme){Write-Host "Roots NVMe adapter: $rootsPin"}
 Write-Host "Native worker: $exe"
 Write-Host 'Keep matching backend DLLs beside it. No llama-server was built.'
