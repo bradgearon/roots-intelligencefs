@@ -1,6 +1,7 @@
 param(
     [ValidateSet('Vulkan','Cuda','Cpu')][string]$Backend='Vulkan',
     [switch]$Nvme,
+    [switch]$LargeIo,
     [switch]$ResidencyCheck,
     [string]$Source,
     [string]$Build,
@@ -13,14 +14,19 @@ $pin='8642541b255bfb5dc39cd351a178be09013a55d6'
 $rootsPin='8952f0063018c0e3b491a99db6fa0a61f2b810cc'
 $rootsShort=$rootsPin.Substring(0,7)
 if($Nvme -and $Backend -ne 'Vulkan'){throw 'NVMe requires Vulkan.'}
+if($LargeIo -and !$Nvme){throw 'LargeIo requires -Nvme.'}
 if($ResidencyCheck -and !$Nvme){throw 'ResidencyCheck requires -Nvme.'}
 $flavor=if($Nvme){"nvme-$rootsShort"}else{'stock'}
 $root=Join-Path $env:LOCALAPPDATA 'Roots\intelligencefs'
-if(!$Source){$Source=Join-Path $root "llama-b11960-$flavor-source"}
+if(!$Source){
+    if($LargeIo){$Source=Join-Path $root "llama-li-$rootsShort"}
+    else{$Source=Join-Path $root "llama-b11960-$flavor-source"}
+}
 # Keep Visual Studio's nested shader-generator FileTracker paths short.
 # Sources and the previous working worker remain in their original directories.
 if(!$Build){
-    if($Nvme){$Build=Join-Path $root "nv-$rootsShort"}
+    if($LargeIo){$Build=Join-Path $root "li-$rootsShort"}
+    elseif($Nvme){$Build=Join-Path $root "nv-$rootsShort"}
     else{$Build=Join-Path $root ("worker-"+$Backend.ToLowerInvariant()+"-"+$flavor)}
 }
 if($Backend -eq 'Vulkan' -and ([System.IO.Path]::GetFullPath($Build)).Length -gt 65){
@@ -56,13 +62,28 @@ if($Nvme){
 }else{
     if((Test-Path $stamp) -or (git -C $Source status --porcelain)){throw 'Stock build requires clean upstream source.'}
 }
+if($Nvme){
+    $largeStamp=Join-Path $Source '.roots-large-io-v1'
+    if($LargeIo){
+        & (Join-Path $PSScriptRoot 'Apply-LargeNvmeIo.ps1') -Source $Source -RootsSource $RootsSource
+    }elseif(Test-Path $largeStamp){throw 'Experimental source requires -LargeIo; use separate baseline source.'}
+}
+$large=if($LargeIo){'ON'}else{'OFF'}
 $vulkan=if($Backend -eq 'Vulkan'){'ON'}else{'OFF'}
 $cuda=if($Backend -eq 'Cuda'){'ON'}else{'OFF'}
 $pool=if($Nvme){'ON'}else{'OFF'}
-cmake -S (Join-Path $repo 'native/runtime') -B $Build "-DLLAMA_SOURCE=$Source" "-DGGML_VULKAN=$vulkan" "-DGGML_CUDA=$cuda" "-DROOTS_NVME_POOL=$pool" -DGGML_NATIVE=OFF -DBUILD_SHARED_LIBS=ON
+cmake -S (Join-Path $repo 'native/runtime') -B $Build "-DLLAMA_SOURCE=$Source" "-DGGML_VULKAN=$vulkan" "-DGGML_CUDA=$cuda" "-DROOTS_NVME_POOL=$pool" "-DROOTS_LARGE_IO=$large" -DGGML_NATIVE=OFF -DBUILD_SHARED_LIBS=ON
 Check 'Worker configuration failed'
 cmake --build $Build --config Release --target roots-native-worker --parallel $Jobs
 Check 'Worker build failed'
+if($LargeIo){
+    cmake --build $Build --config Release --target roots-large-io-check --parallel $Jobs
+    Check 'Large IO queue test build failed'
+    $testExe=Join-Path $Build 'bin/Release/roots-large-io-check.exe'
+    if(!(Test-Path $testExe)){$testExe=Join-Path $Build 'bin/roots-large-io-check.exe'}
+    & $testExe
+    Check 'Large IO queue test failed'
+}
 if($ResidencyCheck){
     cmake --build $Build --config Release --target roots-vulkan-residency-check --parallel $Jobs
     Check 'Residency check build failed'
