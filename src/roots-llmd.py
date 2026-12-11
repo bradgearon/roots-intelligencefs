@@ -45,7 +45,7 @@ def serve(fd, backend):
             if len(result) > LIMIT:
                 status, result = -errno.EMSGSIZE, b""
         except Exception as exc:
-            print(f"backend error: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            print(f"backend error: {type(exc).__name__}", file=sys.stderr, flush=True)
             status, result = -errno.EIO, b""
         reply = HEADER.pack(ident, len(result), status) + result
         try:
@@ -101,7 +101,7 @@ def serve_socket(path, backend):
                             if len(result) > LIMIT:
                                 status, result = -errno.EMSGSIZE, b""
                         except Exception as exc:
-                            print(f"backend error: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                            print(f"backend error: {type(exc).__name__}", file=sys.stderr, flush=True)
                             status, result = -errno.EIO, b""
                         conn.sendall(HEADER.pack(ident, len(result), status) + result)
                     except (OSError, EOFError, ValueError):
