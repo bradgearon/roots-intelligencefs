@@ -47,7 +47,7 @@ On Windows, from your existing native CUDA engine directory:
 
 For a Vulkan engine, select `Vulkan0` instead (confirm via `--list-devices`). Keep the server running. This project does not change its loading implementation or turn the experimental Windows Vulkan BAR probe into a Linux driver.
 
-Inside WSL (terminal 1):
+For manual operation instead of the managed service below, inside WSL (terminal 1):
 
 ```sh
 mkdir -m 700 -p "$HOME/.roots-intelligence"
@@ -62,6 +62,32 @@ export ROOTS_LLM_SOCKET="$HOME/.roots-intelligence/llm.sock"
 ```
 
 For an independent transport test, start the broker with `--echo` instead of `--port 18081`. The output should begin with `echo: `; this is not an inference test. Stop the broker with Ctrl+C. If abruptly killed, remove the stale socket only after confirming the broker is stopped.
+
+## Persistent Linux / WSL2 broker (recommended)
+
+Use the managed service instead of starting Python manually. In WSL, merge `[boot]` and `systemd=true` into `/etc/wsl.conf` if systemd is not already enabled; run `wsl --shutdown` from Windows and reopen WSL once. On Linux, systemd must be PID 1.
+
+```sh
+bash scripts/setup-wsl.sh
+bash scripts/install-roots-llmd-service.sh
+unset ROOTS_LLM_SOCKET
+./build/roots-think 'What is intelligence?'
+```
+
+The installer runs as your normal Linux user, uses sudo only for service registration, and copies the broker to your Linux home directory (so startup does not depend on a mounted Windows source drive). It preserves existing configuration on reinstall. The new client automatically discovers `/run/roots-intelligence-<UID>/llm.sock`; an explicitly set `ROOTS_LLM_SOCKET` still takes precedence. Remove old manual socket exports from your shell startup files. Stop any old manually launched broker separately.
+
+```sh
+systemctl status roots-llmd-$(id -u)
+sudo journalctl -u roots-llmd-$(id -u) -f
+nano ~/.config/roots-intelligence/llmd.env
+sudo systemctl restart roots-llmd-$(id -u)
+```
+
+Default service settings: `ROOTS_LLM_PORT=18081`, `ROOTS_LLM_N_PREDICT=32`, `ROOTS_LLM_TIMEOUT=45`. Change the port if your intended Windows backend listens on another port. Re-run the installer after updating broker source. The service starts with the Linux distribution; it does not launch WSL at Windows login.
+
+Each inference invokes one ordinary HTTP POST to `/completion`; the broker does not start, stop or unload llama-server, and does not automatically replay failed inference requests. Backend errors are reported separately (including refusal, reset and timeout); the broker remains available for subsequent calls. If Windows llama-server exits, reproduce the request directly in Windows to diagnose it. The service does not fix a native engine crash.
+
+To remove the service: `sudo systemctl disable --now roots-llmd-$(id -u)`, remove `/etc/systemd/system/roots-llmd-<UID>.service`, and run `sudo systemctl daemon-reload`. The user configuration and installed broker copy are retained.
 
 ## Mount a Windows or Linux GGUF as an intelligence filesystem
 
@@ -106,7 +132,7 @@ sudo chown "$(id -u):$(id -g)" /dev/llm-1 /dev/llm-broker
 python3 src/roots-llmd.py --device /dev/llm-broker --port 18081
 ```
 
-In another terminal: `unset ROOTS_LLM_SOCKET; ./build/roots-think 'Hello'`. After stopping both client and broker, `sudo rmmod roots_llm`.
+In another terminal, stop the managed socket service first if installed, then use `unset ROOTS_LLM_SOCKET; ./build/roots-think 'Hello'` to select the kernel device. After stopping both client and broker, `sudo rmmod roots_llm`.
 
 WSL requires module headers/configuration matching the running Microsoft kernel (`uname -r`). Generic Ubuntu headers cannot be substituted. If headers or module loading are unavailable, use the userspace socket as above. For an actual custom WSL2 kernel/module VHD, follow Microsoft's https://github.com/microsoft/WSL2-Linux-Kernel and https://learn.microsoft.com/windows/wsl/wsl-config (`kernel`, `kernelModules`). Do not replace your WSL kernel merely to use this prototype. Secure Boot/module signing policies may also apply to native Linux. The module is experimental, not production hardened; test in a VM first.
 
@@ -116,7 +142,7 @@ WSL requires module headers/configuration matching the running Microsoft kernel 
 #include <roots/intelligence.hpp>
 #include <iostream>
 int main() {
-    roots::llm_ptr mind; // /dev/llm-1, or explicitly configured ROOTS_LLM_SOCKET
+    roots::llm_ptr mind; // explicit socket, managed socket, or /dev/llm-1
     std::cout << mind->think("What is an intelligence address?") << '\n';
     auto weights = mind->weights("/home/user/intelligence/models/default/weights.gguf");
     const std::byte* address = weights.data(); // valid only while weights lives
@@ -124,13 +150,14 @@ int main() {
 }
 ```
 
-Compile `g++ -std=c++20 -pthread -Iinclude example.cpp -o example`. The socket can also be selected explicitly with `roots::llm_ptr("unix:/home/user/.roots-intelligence/llm.sock")`. All I/O failures throw exceptions. No implicit fallback from a requested kernel device to a different transport. Maximum request and reply size is 64 KiB; broker inference defaults to 256 output tokens, adjustable with `--n-predict`. The socket client uses a 150-second per-operation timeout. The kernel path is blocking and relies on the broker to respond or close. These interfaces are local, single-flight and not a multi-tenant security boundary.
+Compile `g++ -std=c++20 -pthread -Iinclude example.cpp -o example`. The socket can also be selected explicitly with `roots::llm_ptr("unix:/home/user/.roots-intelligence/llm.sock")`. All I/O failures throw exceptions. Explicit endpoints are never silently switched; with no explicit endpoint, the managed socket is preferred over the kernel device when present. Maximum request and reply size is 64 KiB; broker inference defaults to 256 output tokens, adjustable with `--n-predict`. The socket client uses a 150-second per-operation timeout. The kernel path is blocking and relies on the broker to respond or close. These interfaces are local, single-flight and not a multi-tenant security boundary.
 
 ## Validation and roadmap
 
 - Unit test: synthetic GGUF index, invalid header rejection, CPU mmap and ABI size.
 - Socket integration: UTF-8, large payload and oversized response error.
-- CI: userspace including FUSE compile, tests and kernel compilation; workflow has not yet run in GitHub.
+- HTTP backend integration: successful completion, reset, subsequent recovery and one request per invocation.
+- CI: userspace including FUSE compile, tests and kernel compilation; see GitHub Actions for actual status.
 - Hardware work remaining: actual WSL2, FUSE mount, module insertion, inference against the Windows GPU, actual NVMe/GPU memory transfer and performance. The kernel module was compiled against Linux 6.12 headers, not a WSL-specific kernel. The local build environment lacked libfuse3 and /dev/fuse, so the FUSE executable was not built or mounted here.
 - Next: multi-session device ABI, GGUF-aware aligned extent planning, asynchronous GPU-residency backend, persistent context handles and platform-specific storage transports. Keep GPU-visible proof separate from native peer-DMA proof.
 

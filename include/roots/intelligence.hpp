@@ -86,7 +86,12 @@ class llm_ptr {
 public:
     static std::string default_endpoint() {
         const char* s=std::getenv("ROOTS_LLM_SOCKET");
-        return s && *s ? std::string("unix:")+s : "/dev/llm-1";
+        if (s && *s) return std::string("unix:") + s;
+        const auto path = "/run/roots-intelligence-" + std::to_string(::getuid()) + "/llm.sock";
+        struct stat st{};
+        if (::lstat(path.c_str(), &st) == 0 && S_ISSOCK(st.st_mode) && st.st_uid == ::getuid())
+            return "unix:" + path;
+        return "/dev/llm-1";
     }
     explicit llm_ptr(const std::string& device = default_endpoint()) {
         if(device.starts_with("unix:")) { socket_=device.substr(5); if(socket_.empty()) throw std::invalid_argument("empty socket path"); return; }

@@ -10,6 +10,8 @@ import socket
 from pathlib import Path
 import sys
 import urllib.request
+import urllib.error
+import http.client
 
 HEADER = struct.Struct("=QIi")
 LIMIT = 65536
@@ -20,7 +22,8 @@ def infer(prompt, port, timeout, n_predict):
     body = json.dumps({"prompt": prompt.decode("utf-8"), "n_predict": n_predict,
                        "stream": False, "cache_prompt": False, "temperature": 0}).encode()
     req = urllib.request.Request(f"http://127.0.0.1:{port}/completion", data=body,
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json", "Connection": "close"},
+                                 method="POST")
     with OPENER.open(req, timeout=timeout) as response:
         raw = response.read(4 * LIMIT + 1)
         if len(raw) > 4 * LIMIT:
@@ -31,6 +34,33 @@ def infer(prompt, port, timeout, n_predict):
     return content.encode("utf-8")
 
 
+def invoke(backend, prompt):
+    try:
+        result = backend(prompt)
+        if len(result) > LIMIT:
+            return -errno.EMSGSIZE, b""
+        return 0, result
+    except Exception as exc:
+        reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+        # Log the failure, not the user's prompt or an HTTP error body.
+        if isinstance(exc, urllib.error.HTTPError):
+            detail = f"HTTP {exc.code}"
+        elif isinstance(reason, OSError):
+            detail = f"{type(reason).__name__}: {reason}"
+        else:
+            detail = type(reason).__name__
+        print(f"backend error: {detail}", file=sys.stderr, flush=True)
+        if isinstance(reason, TimeoutError):
+            status = errno.ETIMEDOUT
+        elif isinstance(reason, ConnectionRefusedError):
+            status = errno.ECONNREFUSED
+        elif isinstance(reason, (ConnectionResetError, http.client.RemoteDisconnected)):
+            status = errno.ECONNRESET
+        else:
+            status = errno.EIO
+        return -status, b""
+
+
 def serve(fd, backend):
     while True:
         frame = os.read(fd, HEADER.size + LIMIT)
@@ -39,14 +69,7 @@ def serve(fd, backend):
         ident, size, status = HEADER.unpack_from(frame)
         if status or not size or size > LIMIT or len(frame) != HEADER.size + size:
             raise RuntimeError("invalid broker frame")
-        try:
-            result = backend(frame[HEADER.size:])
-            status = 0
-            if len(result) > LIMIT:
-                status, result = -errno.EMSGSIZE, b""
-        except Exception as exc:
-            print(f"backend error: {type(exc).__name__}", file=sys.stderr, flush=True)
-            status, result = -errno.EIO, b""
+        status, result = invoke(backend, frame[HEADER.size:])
         reply = HEADER.pack(ident, len(result), status) + result
         try:
             if os.write(fd, reply) != len(reply):
@@ -95,14 +118,7 @@ def serve_socket(path, backend):
                         if not ident or status or not 0 < size <= LIMIT:
                             raise ValueError("invalid request")
                         prompt = recv_exact(conn, size)
-                        try:
-                            result = backend(prompt)
-                            status = 0
-                            if len(result) > LIMIT:
-                                status, result = -errno.EMSGSIZE, b""
-                        except Exception as exc:
-                            print(f"backend error: {type(exc).__name__}", file=sys.stderr, flush=True)
-                            status, result = -errno.EIO, b""
+                        status, result = invoke(backend, prompt)
                         conn.sendall(HEADER.pack(ident, len(result), status) + result)
                     except (OSError, EOFError, ValueError):
                         continue
@@ -121,6 +137,8 @@ def main():
     a = p.parse_args()
     if not 1 <= a.port <= 65535 or not 0 < a.timeout <= 3600 or not 1 <= a.n_predict <= 4096:
         p.error("invalid port/timeout/token limit")
+    if not a.echo:
+        print(f"Backend: http://127.0.0.1:{a.port}/completion; timeout={a.timeout}s; n_predict={a.n_predict}", flush=True)
     backend = (lambda prompt: b"echo: " + prompt) if a.echo else (lambda prompt: infer(prompt, a.port, a.timeout, a.n_predict))
     if a.socket:
         try:

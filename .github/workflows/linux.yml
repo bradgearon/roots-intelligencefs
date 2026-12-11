@@ -8,6 +8,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config libfuse3-dev fuse3 python3 linux-headers-generic
+      - run: bash -n scripts/install-roots-llmd-service.sh
       - run: cmake -S . -B build -DROOTS_BUILD_FUSE=ON -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --parallel
       - run: ctest --test-dir build --output-on-failure
