@@ -14,11 +14,12 @@ import urllib.error
 import http.client
 import re
 from contextlib import closing
+from roots_native import NativeBackend
 
 HEADER = struct.Struct("=QIi")
 LIMIT = 65536
 # Socket-only extensions. The kernel ABI still accepts status=0 only.
-STREAM, CAP_STREAM, CAP_BUFFER, PREFETCH, STATUS = 1, 2, 3, 4, 5
+STREAM, CAP_STREAM, CAP_BUFFER, PREFETCH, STATUS, CHAT_STREAM, CHAT_BUFFER = 1, 2, 3, 4, 5, 6, 7
 CHUNK = 1
 NEED = re.compile(r"[A-Za-z0-9_.-]{1,96}\Z")
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -58,7 +59,8 @@ class Backend:
         return urllib.request.Request(url, data=json.dumps(payload).encode(),
                                       headers=headers, method="POST")
 
-    def buffered(self, prompt, need="intelligence.chat", operation="think"):
+    def buffered(self, prompt, need="intelligence.chat", operation="think", structured=False):
+        if structured: raise OSError(errno.ENOTSUP, "structured chat requires native provider")
         if self.echo:
             return b"echo: " + prompt if operation == "think" else b'{"state":"echo"}'
         with OPENER.open(self.request(prompt, need, False, operation), timeout=self.timeout) as response:
@@ -76,7 +78,8 @@ class Backend:
             raise ValueError("completion is not a string")
         return content.encode("utf-8")
 
-    def stream(self, prompt, need="intelligence.chat"):
+    def stream(self, prompt, need="intelligence.chat", structured=False):
+        if structured: raise OSError(errno.ENOTSUP, "structured chat requires native provider")
         if self.echo:
             if len(prompt) + 6 > LIMIT:
                 raise OSError(errno.EMSGSIZE, "echo exceeds frame limit")
@@ -137,7 +140,7 @@ def error_status(exc):
         return -errno.ETIMEDOUT
     if isinstance(reason, (ConnectionResetError, http.client.RemoteDisconnected)):
         return -errno.ECONNRESET
-    if isinstance(reason, OSError) and reason.errno in (errno.ECONNREFUSED, errno.EMSGSIZE, errno.ENOENT):
+    if isinstance(reason, OSError) and reason.errno in (errno.ECONNREFUSED, errno.EMSGSIZE, errno.ENOENT, errno.EINVAL, errno.ENOTSUP):
         return -reason.errno
     return -errno.EIO
 
@@ -181,11 +184,11 @@ def recv_exact(conn, size):
     return bytes(data)
 
 
-def serve_stream(conn, ident, backend, prompt, need):
+def serve_stream(conn, ident, backend, prompt, need, structured=False):
     # Send each chunk immediately; a zero-length status=0 frame is EOF.
     # Errors after partial output are terminal negative-errno frames.
     try:
-        with closing(backend.stream(prompt, need)) as chunks:
+        with closing(backend.stream(prompt, need, structured)) as chunks:
             for data in chunks:
                 try:
                     conn.sendall(HEADER.pack(ident, len(data), CHUNK) + data)
@@ -217,14 +220,23 @@ def serve_socket(path, backend):
         try:
             os.chmod(path, 0o600)
             server.listen(8)
+            server.settimeout(1)
             print(f"Roots socket listening: {path}", flush=True)
             while True:
-                conn, _ = server.accept()
+                try:
+                    conn, _ = server.accept()
+                except TimeoutError:
+                    if isinstance(backend, NativeBackend):
+                        try: backend.reap()
+                        except Exception as exc:
+                            error_status(exc)
+                            backend.close()
+                    continue
                 with conn:
                     conn.settimeout(10)
                     try:
                         ident, size, status = HEADER.unpack(recv_exact(conn, HEADER.size))
-                        if not ident or status not in (0, STREAM, CAP_STREAM, CAP_BUFFER, PREFETCH, STATUS) or not 0 < size <= LIMIT:
+                        if not ident or status not in (0, STREAM, CAP_STREAM, CAP_BUFFER, PREFETCH, STATUS, CHAT_STREAM, CHAT_BUFFER) or not 0 < size <= LIMIT:
                             raise ValueError("invalid request")
                         prompt = recv_exact(conn, size)
                         need = "intelligence.chat"
@@ -234,14 +246,14 @@ def serve_socket(path, backend):
                                 need = name.decode("ascii")
                             except UnicodeError:
                                 need = ""
-                            if not sep or not NEED.fullmatch(need) or (status in (CAP_STREAM, CAP_BUFFER) and not prompt) or (status in (PREFETCH, STATUS) and prompt):
+                            if not sep or not NEED.fullmatch(need) or (status in (CAP_STREAM, CAP_BUFFER, CHAT_STREAM, CHAT_BUFFER) and not prompt) or (status in (PREFETCH, STATUS) and prompt):
                                 conn.sendall(HEADER.pack(ident, 0, -errno.EINVAL))
                                 continue
-                        if status in (STREAM, CAP_STREAM):
-                            serve_stream(conn, ident, backend, prompt, need)
+                        if status in (STREAM, CAP_STREAM, CHAT_STREAM):
+                            serve_stream(conn, ident, backend, prompt, need, status == CHAT_STREAM)
                         else:
                             op = "prefetch" if status == PREFETCH else "status" if status == STATUS else "think"
-                            status, result = invoke(lambda p: backend.buffered(p, need, op), prompt)
+                            status, result = invoke(lambda p: backend.buffered(p, need, op, status == CHAT_BUFFER), prompt)
                             conn.sendall(HEADER.pack(ident, len(result), status) + result)
                     except (OSError, EOFError, ValueError):
                         continue
@@ -259,12 +271,20 @@ def main():
     p.add_argument("--host-port", type=int, default=int(os.environ.get("ROOTS_LLM_HOST_PORT", "0")),
                    help="Optional local capability host port; zero retains fixed-port mode")
     p.add_argument("--host-token-file", default=os.environ.get("ROOTS_LLM_HOST_TOKEN_FILE"))
+    p.add_argument("--native-config", default=os.environ.get("ROOTS_LLM_NATIVE_CONFIG"), help="Use native worker catalog, no HTTP backend")
     p.add_argument("--echo", action="store_true", help="Transport smoke test; no AI inference")
     a = p.parse_args()
     if not 1 <= a.port <= 65535 or not 0 <= a.host_port <= 65535 or not 0 < a.timeout <= 3600 or not 1 <= a.n_predict <= 4096:
         p.error("invalid port/timeout/token limit")
-    backend = Backend(a.port, a.timeout, a.n_predict, a.echo, a.host_port, a.host_token_file)
-    if not a.echo:
+    if a.native_config and (a.host_port or a.echo):
+        p.error("native config cannot be combined with host port or echo")
+    backend = NativeBackend(a.native_config, a.timeout, a.n_predict) if a.native_config else Backend(a.port, a.timeout, a.n_predict, a.echo, a.host_port, a.host_token_file)
+    if a.native_config:
+        import signal
+        def stop(_sig, _frame): raise KeyboardInterrupt()
+        signal.signal(signal.SIGTERM, stop)
+        print("Backend: native worker, no HTTP", flush=True)
+    elif not a.echo:
         endpoint = f"{a.host_port}/v1/intelligence" if a.host_port else f"{a.port}/completion"
         print(f"Backend: http://127.0.0.1:{endpoint}; timeout={a.timeout}s; n_predict={a.n_predict}", flush=True)
     if a.socket:
@@ -272,6 +292,8 @@ def main():
             serve_socket(a.socket, backend)
         except KeyboardInterrupt:
             pass
+        finally:
+            if isinstance(backend, NativeBackend): backend.close()
         return
     fd = os.open(a.device, os.O_RDWR | os.O_CLOEXEC)
     try:
@@ -280,6 +302,7 @@ def main():
         pass
     finally:
         os.close(fd)
+        if isinstance(backend, NativeBackend): backend.close()
 
 if __name__ == "__main__":
     main()

@@ -56,7 +56,7 @@ class llm_ptr {
     std::string socket_;
     std::string need_;
     // These operation codes extend the Unix socket only, not the kernel ABI.
-    static constexpr int stream_op=1, cap_stream_op=2, cap_buffer_op=3, prefetch_op=4, status_op=5;
+    static constexpr int stream_op=1, cap_stream_op=2, cap_buffer_op=3, prefetch_op=4, status_op=5, chat_stream_op=6, chat_buffer_op=7;
     static bool valid_need(std::string_view need) noexcept {
         if (need.empty() || need.size()>96) return false;
         for (unsigned char c:need)
@@ -153,6 +153,20 @@ public:
         if (socket_.empty()) { auto text=think(prompt); emit(std::string_view(text)); return; }
         std::lock_guard guard(mu_);
         socket_call(prompt, need_.empty()?stream_op:cap_stream_op, std::forward<Callback>(emit), true);
+    }
+    // Structured text messages and tool definitions, JSON request envelope.
+    template<class Callback>
+    void stream_chat_json(std::string_view request, Callback&& emit) {
+        if (socket_.empty() || need_.empty()) throw std::logic_error("structured chat requires a resolved socket capability");
+        if(request.empty()) throw std::invalid_argument("empty chat request");
+        std::lock_guard guard(mu_);
+        socket_call(request, chat_stream_op, std::forward<Callback>(emit), true);
+    }
+    std::string chat_json(std::string_view request) {
+        if (socket_.empty() || need_.empty()) throw std::logic_error("structured chat requires a resolved socket capability");
+        if(request.empty()) throw std::invalid_argument("empty chat request");
+        std::lock_guard guard(mu_);
+        return socket_call(request, chat_buffer_op, [](std::string_view){}, false);
     }
     std::string prefetch() {
         if (need_.empty()) throw std::logic_error("resolve a capability before prefetch");

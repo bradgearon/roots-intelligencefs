@@ -2,6 +2,10 @@
 
 A Linux/WSL2 intelligence device, model-backed read-only filesystem, and C++20 pointer library. The intelligence service delegates inference to an existing local llama-server; the GPU runtime remains in userspace. No vendor GPU dependency in the kernel module.
 
+## Native runtime (no llama-server)
+
+See [native worker setup and pluggable backends](docs/native-runtime.md). The new optional binary worker owns libllama directly, supports streaming and structured text/tool requests, and can build against the pinned Windows NVMe storage adapter. Fixed-port and HTTP host modes remain compatible.
+
 ## Design direction
 
 See [intelligence addresses and storage-aware residency](docs/intelligence-addresses-and-residency.md) for the Axon/Astro integration roadmap and the minimal, dependency-free sector address planner. The portable sector planner and socket capability API are implemented; the full Roots Axon/Astro adapter remains planned.

@@ -1,0 +1,34 @@
+{
+  "idle_seconds": 300,
+  "providers": {
+    "vulkan-nvme": {
+      "command": [
+        "/mnt/c/Users/bradg/AppData/Local/Roots/intelligencefs/worker-vulkan-nvme/bin/Release/roots-native-worker.exe",
+        "0"
+      ],
+      "environment": {
+        "WDS_LLAMA_VULKAN_BAR": "1",
+        "WDS_LLAMA_VULKAN_BAR_VERIFY": "1",
+        "WDS_NVME_STREAM": "1",
+        "WDS_NVME_PACK_SECTORS": "1",
+        "WDS_NVME_COALESCE": "1"
+      }
+    }
+  },
+  "models": {
+    "gemma-e4b": {
+      "provider": "vulkan-nvme",
+      "weights": "U:\\six-stars-solution-2\\models\\llm\\gemma-4-E4B-it-Q6_K.gguf",
+      "device": "Vulkan0",
+      "context": 4096,
+      "gpu_layers": 999,
+      "format": "gguf",
+      "loader": "nvme-vulkan",
+      "options": {}
+    }
+  },
+  "needs": {
+    "intelligence.chat": "gemma-e4b",
+    "intelligence.cognitive": "gemma-e4b"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "instructions": "Answer clearly. Use the supplied tool if necessary; do not invent tool results.",
+  "messages": [
+    {
+      "role": "user",
+      "content": "What is the weather in Kansas City?"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "get_weather",
+        "description": "Retrieve current weather for a city",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "city": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "city"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto",
+  "max_tokens": 256
+}

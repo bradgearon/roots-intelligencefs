@@ -12,3 +12,5 @@ __pycache__/
 
 /model-host.local.json
 /host.token
+
+/native-worker.local.json

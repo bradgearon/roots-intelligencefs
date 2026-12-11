@@ -18,6 +18,7 @@ chmod 700 "$lib" "$conf"
 # Stop only our own managed service before replacing its source.
 if systemctl is-active --quiet "$service"; then sudo systemctl stop "$service"; fi
 install -m 600 "$source_file" "$lib/roots-llmd.py"
+install -m 600 "$repo/src/roots_native.py" "$lib/roots_native.py"
 if [[ ! -e "$conf/llmd.env" ]]; then
     (umask 077; cat > "$conf/llmd.env" <<'ENV'
 ROOTS_LLM_PORT=18081
@@ -62,4 +63,4 @@ printf '\nBroker installed and enabled: %s\n' "$service"
 printf 'Use the rebuilt client with: unset ROOTS_LLM_SOCKET\n'
 printf 'For older clients: export ROOTS_LLM_SOCKET=/run/%s/llm.sock\n' "$runtime"
 printf 'Configuration: %s/llmd.env\nLogs: journalctl -u %s -f (sudo if needed)\n' "$conf" "$service"
-echo 'The Windows llama-server must still run separately. No backend request was sent by this installer.'
+echo 'Native mode starts its own worker on demand; fixed-port mode still requires llama-server. No backend request was sent.'
