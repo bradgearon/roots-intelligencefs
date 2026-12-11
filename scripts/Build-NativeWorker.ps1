@@ -17,7 +17,15 @@ if($ResidencyCheck -and !$Nvme){throw 'ResidencyCheck requires -Nvme.'}
 $flavor=if($Nvme){"nvme-$rootsShort"}else{'stock'}
 $root=Join-Path $env:LOCALAPPDATA 'Roots\intelligencefs'
 if(!$Source){$Source=Join-Path $root "llama-b11960-$flavor-source"}
-if(!$Build){$Build=Join-Path $root ("worker-"+$Backend.ToLowerInvariant()+"-"+$flavor)}
+# Keep Visual Studio's nested shader-generator FileTracker paths short.
+# Sources and the previous working worker remain in their original directories.
+if(!$Build){
+    if($Nvme){$Build=Join-Path $root "nv-$rootsShort"}
+    else{$Build=Join-Path $root ("worker-"+$Backend.ToLowerInvariant()+"-"+$flavor)}
+}
+if($Backend -eq 'Vulkan' -and ([System.IO.Path]::GetFullPath($Build)).Length -gt 65){
+    Write-Warning 'Long Vulkan build path can cause MSBuild FTK1011. Use -Build with a short absolute directory if needed.'
+}
 function Check([string]$msg){if($LASTEXITCODE -ne 0){throw $msg}}
 if(!(Test-Path $Source)){
     New-Item -ItemType Directory -Force (Split-Path $Source -Parent)|Out-Null

@@ -114,7 +114,7 @@ The pinned upstream b11960 llama.cpp sources require C++17 semantics for `u8` li
 
 ## Tuned NVMe upgrade (8952f00)
 
-The new build uses revision-specific source and binary directories (`worker-vulkan-nvme-8952f00`) so the previously working NVMe executable is retained. It pulls the latest pinned adapter, including v7 allocation retirement, 8 MiB/QD8 packed-stream defaults and the guarded exact-prefix GGUF metadata/tokenizer cache. The metadata cache requires an explicit pool session and supports only the audited tokenizer types and eligible model files. These changes do not bypass disk reads or reuse old model weights. Pool size is an idle allocation budget, not the total GPU memory limit.
+The new build uses revision-specific source and binary directories (`nv-8952f00`) so the previously working NVMe executable is retained. It pulls the latest pinned adapter, including v7 allocation retirement, 8 MiB/QD8 packed-stream defaults and the guarded exact-prefix GGUF metadata/tokenizer cache. The metadata cache requires an explicit pool session and supports only the audited tokenizer types and eligible model files. These changes do not bypass disk reads or reuse old model weights. Pool size is an idle allocation budget, not the total GPU memory limit.
 
 On Windows:
 
@@ -146,7 +146,11 @@ For same-process verified-first fast-reload qualification without any llama-serv
 ```powershell
 .\scripts\Build-NativeWorker.ps1 -Backend Vulkan -Nvme -ResidencyCheck
 $root = Join-Path $env:LOCALAPPDATA 'Roots/intelligencefs'
-python "$root/roots-nvme-8952f00/tests/vulkan-residency-check.py" --engine "$root/worker-vulkan-nvme-8952f00/bin/Release/roots-vulkan-residency-check.exe" --model 'R:\models\llm\gemma-4-E4B-it-Q6_K.gguf' --device Vulkan0 --pool-mib 4096 --pool-only --fast-reloads
+python "$root/roots-nvme-8952f00/tests/vulkan-residency-check.py" --engine "$root/nv-8952f00/bin/Release/roots-vulkan-residency-check.exe" --model 'R:\models\llm\gemma-4-E4B-it-Q6_K.gguf' --device Vulkan0 --pool-mib 4096 --pool-only --fast-reloads
 ```
 
 Use your actual path. Stop the IntelligenceFS broker before this independent benchmark to release VRAM. The upstream test checks unbuffered candidate coverage and repeat token parity; its result is not an IntelligenceFS end-to-end benchmark. To observe the worker itself, check `journalctl -u roots-llmd-$(id -u)` for `WDS Vulkan storage v2`, `WDS Vulkan NVMe timing`, `WDS Vulkan NVMe queue`, `WDS Vulkan metadata cache`, and `Roots native load_ms`. Calculate useful unbuffered GB/s as unbuffered_bytes / (unbuffered_ms * 1e6); distinguish this from full load time and readback time. A 4.064 GB eligible weight transfer at 4.6 GB/s is approximately 884 ms, not total time to first token. The catalog updater creates a private backup; restore it and restart the broker to revert to the old binary/profile. The worker ABI and kernel/socket interface are unchanged.
+
+### MSBuild FileTracker FTK1011
+
+If the nested `vulkan-shaders-gen` CMake compiler test fails with `FTK1011` on `link-cvtres.*.tlog`, use the shorter default NVMe build directory `nv-8952f00`. The prior revision-specific build directory made a reported tracking path 261 characters long on Windows. Pull and rerun the same build command; existing pinned source checkouts are reused. Leave the earlier successful worker and failed long-path build alone. For unusually long profile paths use `-Build C:\rif\nv-8952f00` (a writable directory), then pass its Linux-visible executable path to `update-native-nvme.py --worker`. No system-wide registry changes or SDK reinstall are required for this workaround. The shorter path addresses the observed likely path-length problem, not all possible FileTracker errors.

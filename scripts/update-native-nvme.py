@@ -29,7 +29,7 @@ def main():
     if len(old)>2:p.error("custom provider command: edit manually")
     if a.worker is None:
         # Only rewrite a known IntelligenceFS build directory.
-        path,count=re.subn(r"/worker-vulkan-nvme(?:-[0-9a-f]{7})?/", "/worker-vulkan-nvme-8952f00/",old[0],count=1)
+        path,count=re.subn(r"/(?:worker-vulkan-nvme(?:-[0-9a-f]{7})?|nv-[0-9a-f]{7})/", "/nv-8952f00/",old[0],count=1)
         if count!=1:p.error("custom executable path: supply --worker")
         a.worker=Path(path)
     if not a.worker.is_absolute() or not a.worker.is_file():

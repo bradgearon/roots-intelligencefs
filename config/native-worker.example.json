@@ -3,7 +3,7 @@
   "providers": {
     "vulkan-nvme": {
       "command": [
-        "/mnt/c/Users/bradg/AppData/Local/Roots/intelligencefs/worker-vulkan-nvme-8952f00/bin/Release/roots-native-worker.exe",
+        "/mnt/c/Users/bradg/AppData/Local/Roots/intelligencefs/nv-8952f00/bin/Release/roots-native-worker.exe",
         "0"
       ],
       "environment": {
