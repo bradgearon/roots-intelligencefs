@@ -1,0 +1,35 @@
+name: Native worker Windows compile
+on:
+  push:
+    paths:
+      - 'native/runtime/**'
+      - 'include/roots/model_backend.hpp'
+      - 'scripts/Build-NativeWorker.ps1'
+      - '.github/workflows/native-worker-windows.yml'
+  pull_request:
+    paths:
+      - 'native/runtime/**'
+      - 'include/roots/model_backend.hpp'
+      - 'scripts/Build-NativeWorker.ps1'
+      - '.github/workflows/native-worker-windows.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cpu-native:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build real libllama worker (CPU, pinned upstream)
+        shell: pwsh
+        run: |
+          ./scripts/Build-NativeWorker.ps1 -Backend Cpu -Jobs 4
+      - name: Check native protocol handshake without a model
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:LOCALAPPDATA 'Roots/intelligencefs/worker-cpu-stock/bin'
+          $exe = Join-Path $root 'Release/roots-native-worker.exe'
+          if (!(Test-Path $exe)) { $exe = Join-Path $root 'roots-native-worker.exe' }
+          python tests/native_handshake.py "$exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Native handshake failed' }

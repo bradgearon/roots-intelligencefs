@@ -107,3 +107,7 @@ Android target: build `roots-model-backend` as a PIC library with NDK CMake and 
 ## Validation
 
 The top-level Linux test suite includes a dependency-free native mock worker to exercise streaming, structured messages/tools, capability reuse, same-process replacement and recovery. It does not verify numerical inference, hardware storage performance or Windows/Android interop. The native engine build requires its own pinned-source compile and hardware test.
+
+## Troubleshooting build language level
+
+The pinned upstream b11960 llama.cpp sources require C++17 semantics for `u8` literals. IntelligenceFS now configures the upstream subdirectory with C++17 and restores C++20 for its own worker/backend targets. If upgrading from the initial native worker build, pull master and rerun the same Build-NativeWorker.ps1 command. Keep the existing source and build directories: CMake regenerates the project and recompiles affected objects; previously generated Vulkan shaders should be reusable. Do not edit upstream chat source or remove the NVMe adapter to fix C2664/C2280 char8_t errors.

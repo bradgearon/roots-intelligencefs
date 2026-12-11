@@ -23,7 +23,13 @@ else()
   set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
   set(LLAMA_BUILD_APP OFF CACHE BOOL "" FORCE)
   set(LLAMA_OPENSSL OFF CACHE BOOL "" FORCE)
+  # b11960 uses pre-C++20 u8 literals as const char*. Its cxx_std_17
+  # feature sets a minimum, not a maximum; inheriting our C++20 default
+  # breaks llama-chat.cpp (MSVC C2664/C2280 and equivalent Clang/GCC errors).
+  # Keep the upstream subproject at its supported language level.
+  set(CMAKE_CXX_STANDARD 17)
   add_subdirectory("${LLAMA_SOURCE}" llama EXCLUDE_FROM_ALL)
+  set(CMAKE_CXX_STANDARD 20)
   add_library(roots-model-backend STATIC llama_backend.cpp)
   target_link_libraries(roots-model-backend PUBLIC llama ggml)
   if(ROOTS_NVME_POOL)
