@@ -9,3 +9,6 @@ __pycache__/
 /kernel/Module.symvers
 /kernel/modules.order
 /kernel/.tmp_versions/
+
+/model-host.local.json
+/host.token

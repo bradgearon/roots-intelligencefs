@@ -54,6 +54,15 @@ class llm_ptr {
     int fd_ = -1;
     std::mutex mu_;
     std::string socket_;
+    std::string need_;
+    // These operation codes extend the Unix socket only, not the kernel ABI.
+    static constexpr int stream_op=1, cap_stream_op=2, cap_buffer_op=3, prefetch_op=4, status_op=5;
+    static bool valid_need(std::string_view need) noexcept {
+        if (need.empty() || need.size()>96) return false;
+        for (unsigned char c:need)
+            if (!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='.'||c=='_'||c=='-')) return false;
+        return true;
+    }
     static void exchange_bytes(int fd, void* buf, size_t len, bool sending) {
         auto* p = static_cast<char*>(buf);
         while (len) {
@@ -64,24 +73,41 @@ class llm_ptr {
             p += n; len -= static_cast<size_t>(n);
         }
     }
-    std::string socket_think(std::string_view prompt) {
+    template<class Callback>
+    std::string socket_call(std::string_view prompt, int operation, Callback&& emit, bool streaming) {
+        std::string envelope;
+        if (operation>=cap_stream_op) {
+            envelope=need_+"\n";
+            envelope.append(prompt);
+            prompt=envelope;
+        }
+        if (prompt.empty() || prompt.size()>ROOTS_LLM_MAX_PAYLOAD) throw std::invalid_argument("request exceeds frame bounds");
         struct owned_fd { int fd; ~owned_fd(){ if(fd>=0) ::close(fd); } } s{::socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0)};
         if(s.fd<0) fail("create intelligence socket");
         sockaddr_un addr{}; addr.sun_family=AF_UNIX;
         if(socket_.empty() || socket_.size()>=sizeof(addr.sun_path)) throw std::invalid_argument("invalid socket path");
         std::memcpy(addr.sun_path,socket_.c_str(),socket_.size()+1);
-        timeval timeout{150,0};
+        timeval timeout{300,0};
         if(::setsockopt(s.fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof timeout)<0 ||
            ::setsockopt(s.fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof timeout)<0) fail("set socket timeout");
         if(::connect(s.fd,reinterpret_cast<sockaddr*>(&addr),sizeof addr)<0) fail("connect intelligence socket");
-        roots_llm_frame h{1,static_cast<__u32>(prompt.size()),0};
+        roots_llm_frame h{1,static_cast<__u32>(prompt.size()),operation};
         exchange_bytes(s.fd,&h,sizeof h,true);
         exchange_bytes(s.fd,const_cast<char*>(prompt.data()),prompt.size(),true);
-        exchange_bytes(s.fd,&h,sizeof h,false);
-        if(h.id!=1 || h.size>ROOTS_LLM_MAX_PAYLOAD || h.status>0 || h.status < -4095 || (h.status && h.size))
-            throw std::runtime_error("invalid inference reply");
-        if(h.status) throw std::system_error(-h.status,std::generic_category(),"inference backend");
-        std::string out(h.size,'\0'); exchange_bytes(s.fd,out.data(),out.size(),false); return out;
+        for (;;) {
+            exchange_bytes(s.fd,&h,sizeof h,false);
+            if(h.id!=1 || h.size>ROOTS_LLM_MAX_PAYLOAD || h.status < -4095 ||
+               (h.status<0 && h.size) || h.status>1 ||
+               (!streaming && h.status>0) ||
+               (streaming && ((h.status==0 && h.size) || (h.status==1 && !h.size))))
+                throw std::runtime_error("invalid inference reply");
+            if(h.status<0) throw std::system_error(-h.status,std::generic_category(),"inference backend");
+            std::string out(h.size,'\0');
+            exchange_bytes(s.fd,out.data(),out.size(),false);
+            if (!streaming) return out;
+            if (h.status==0) return {};
+            emit(std::string_view(out));
+        }
     }
 public:
     static std::string default_endpoint() {
@@ -98,6 +124,10 @@ public:
         fd_ = ::open(device.c_str(), O_RDWR | O_CLOEXEC);
         if (fd_ < 0) fail("open intelligence device");
     }
+    llm_ptr(const std::string& endpoint, std::string_view need) : llm_ptr(endpoint) {
+        if (!valid_need(need) || socket_.empty()) throw std::invalid_argument("capability resolution requires a valid need and Unix socket");
+        need_=need;
+    }
     ~llm_ptr() { if (fd_ >= 0) ::close(fd_); }
     llm_ptr(const llm_ptr&) = delete;
     llm_ptr& operator=(const llm_ptr&) = delete;
@@ -105,7 +135,7 @@ public:
     std::string think(std::string_view prompt) {
         if (prompt.empty() || prompt.size() > ROOTS_LLM_MAX_PAYLOAD) throw std::invalid_argument("prompt length must be 1..65536 bytes");
         std::lock_guard guard(mu_);
-        if(!socket_.empty()) return socket_think(prompt);
+        if(!socket_.empty()) return socket_call(prompt, need_.empty()?0:cap_buffer_op, [](std::string_view){}, false);
         ssize_t n;
         do { n = ::write(fd_, prompt.data(), prompt.size()); } while (n < 0 && errno == EINTR);
         if (n < 0) fail("submit inference");
@@ -115,7 +145,31 @@ public:
         if (n < 0) fail("read inference");
         return {out.data(), static_cast<size_t>(n)};
     }
+    // Callback receives byte chunks while generation is in progress. A view
+    // is valid only for that callback; do not re-enter the same handle.
+    template<class Callback>
+    void stream(std::string_view prompt, Callback&& emit) {
+        if (prompt.empty() || prompt.size()>ROOTS_LLM_MAX_PAYLOAD) throw std::invalid_argument("invalid prompt size");
+        if (socket_.empty()) { auto text=think(prompt); emit(std::string_view(text)); return; }
+        std::lock_guard guard(mu_);
+        socket_call(prompt, need_.empty()?stream_op:cap_stream_op, std::forward<Callback>(emit), true);
+    }
+    std::string prefetch() {
+        if (need_.empty()) throw std::logic_error("resolve a capability before prefetch");
+        std::lock_guard guard(mu_);
+        return socket_call({}, prefetch_op, [](std::string_view){}, false);
+    }
+    std::string residency_status() {
+        if (need_.empty()) throw std::logic_error("resolve a capability before status");
+        std::lock_guard guard(mu_);
+        return socket_call({}, status_op, [](std::string_view){}, false);
+    }
     std::string operator()(std::string_view prompt) { return think(prompt); }
     mapped_weights weights(const std::string& path) const { return mapped_weights(path); }
 };
+namespace intelligence {
+inline llm_ptr resolve(std::string_view need, const std::string& endpoint=llm_ptr::default_endpoint()) {
+    return llm_ptr(endpoint, need);
 }
+} // namespace intelligence
+} // namespace roots

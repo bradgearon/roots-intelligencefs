@@ -4,7 +4,7 @@ A Linux/WSL2 intelligence device, model-backed read-only filesystem, and C++20 p
 
 ## Design direction
 
-See [intelligence addresses and storage-aware residency](docs/intelligence-addresses-and-residency.md) for the Axon/Astro integration roadmap and the minimal, dependency-free sector address planner. The roadmap is not yet a live capability resolver.
+See [intelligence addresses and storage-aware residency](docs/intelligence-addresses-and-residency.md) for the Axon/Astro integration roadmap and the minimal, dependency-free sector address planner. The portable sector planner and socket capability API are implemented; the full Roots Axon/Astro adapter remains planned.
 
 ## Architecture
 
@@ -18,7 +18,7 @@ C++ roots::mapped_weights / ordinary mmap
   --> backing GGUF (Linux filesystem or WSL Windows drive)
 ```
 
-The kernel transport has one client, one broker, one in-flight request; the Unix socket transport services one request at a time. The C++ callable proxy is not a raw function pointer. The mapped weight pointer is a real, read-only CPU virtual address. It is not a GPU virtual address and mapping it does not trigger inference. There is no physical peer DMA, kernel GPU memory mapping, model residency manager, context isolation, or token streaming in v0.1. Inference model selection is determined by the configured llama-server instance. The broker does not load a model from FUSE automatically.
+The kernel transport has one client, one broker, one in-flight request; the Unix socket transport services one request at a time. The C++ callable proxy is not a raw function pointer. The mapped weight pointer is a real, read-only CPU virtual address. It is not a GPU virtual address and mapping it does not trigger inference. There is no physical peer DMA or kernel GPU memory mapping. Socket streaming is supported; the optional model host provides basic local residency management, not full Astro integration or persistent session state. Inference model selection is determined by the configured llama-server instance. The broker does not load a model from FUSE automatically.
 
 ## Build on Linux or Ubuntu WSL2
 
@@ -89,9 +89,33 @@ sudo systemctl restart roots-llmd-$(id -u)
 
 Default service settings: `ROOTS_LLM_PORT=18081`, `ROOTS_LLM_N_PREDICT=32`, `ROOTS_LLM_TIMEOUT=45`. Change the port if your intended Windows backend listens on another port. Re-run the installer after updating broker source. The service starts with the Linux distribution; it does not launch WSL at Windows login.
 
-Each inference invokes one ordinary HTTP POST to `/completion`; the broker does not start, stop or unload llama-server, and does not automatically replay failed inference requests. Backend errors are reported separately (including refusal, reset and timeout); the broker remains available for subsequent calls. If Windows llama-server exits, reproduce the request directly in Windows to diagnose it. The service does not fix a native engine crash.
+In fixed-port mode each inference invokes one ordinary HTTP POST to `/completion`; the broker does not start, stop or unload llama-server, and does not automatically replay failed inference requests. Backend errors are reported separately (including refusal, reset and timeout); the broker remains available for subsequent calls. If Windows llama-server exits, reproduce the request directly in Windows to diagnose it. The service does not fix a native engine crash.
 
 To remove the service: `sudo systemctl disable --now roots-llmd-$(id -u)`, remove `/etc/systemd/system/roots-llmd-<UID>.service`, and run `sudo systemctl daemon-reload`. The user configuration and installed broker copy are retained.
+
+## Streaming and logical intelligence handles
+
+`roots-think` streams by default over the Unix socket, using llama-server SSE and flushing every received chunk. `--buffered` preserves the old behavior. The kernel device continues to use buffered ABI v1; its `stream()` callback receives the final result once.
+
+```sh
+./build/roots-think 'What is intelligence?'
+./build/roots-think --buffered 'What is intelligence?'
+./build/roots-think --capability intelligence.chat 'Hello'
+./build/roots-think --capability intelligence.chat --status
+./build/roots-think --capability intelligence.chat --prefetch
+```
+
+```cpp
+auto mind = roots::intelligence::resolve("intelligence.chat");
+mind->stream("Hello", [](std::string_view chunk) {
+    std::cout << chunk << std::flush;
+});
+auto reply = mind->think("Hello again");
+```
+
+The callback receives transient UTF-8 byte chunks, not necessarily individual tokens or complete code points; copy if retaining them. A partial response can be followed by an exception. The broker never replays a failed request. Rebuild and re-run the service installer to update its installed copy. Old clients keep their v1 request format.
+
+Fixed-port mode resolves only `intelligence.chat` and prefetch checks readiness without launching a process. See [optional model host](docs/model-host.md) for capability mapping, on-demand loading, reuse and replacement of stock engines.
 
 ## Mount a Windows or Linux GGUF as an intelligence filesystem
 
@@ -154,7 +178,7 @@ int main() {
 }
 ```
 
-Compile `g++ -std=c++20 -pthread -Iinclude example.cpp -o example`. The socket can also be selected explicitly with `roots::llm_ptr("unix:/home/user/.roots-intelligence/llm.sock")`. All I/O failures throw exceptions. Explicit endpoints are never silently switched; with no explicit endpoint, the managed socket is preferred over the kernel device when present. Maximum request and reply size is 64 KiB; broker inference defaults to 256 output tokens, adjustable with `--n-predict`. The socket client uses a 150-second per-operation timeout. The kernel path is blocking and relies on the broker to respond or close. These interfaces are local, single-flight and not a multi-tenant security boundary.
+Compile `g++ -std=c++20 -pthread -Iinclude example.cpp -o example`. The socket can also be selected explicitly with `roots::llm_ptr("unix:/home/user/.roots-intelligence/llm.sock")`. All I/O failures throw exceptions. Explicit endpoints are never silently switched; with no explicit endpoint, the managed socket is preferred over the kernel device when present. Maximum request and buffered reply size is 64 KiB; broker inference defaults to 256 output tokens, adjustable with `--n-predict`. The socket client uses a 300-second per-operation timeout. Streaming has no aggregate 64 KiB reply cap; each frame is bounded to 64 KiB. The kernel path is blocking and relies on the broker to respond or close. These interfaces are local, single-flight and not a multi-tenant security boundary.
 
 ## Validation and roadmap
 

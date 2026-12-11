@@ -1,6 +1,6 @@
 # Intelligence addresses and storage-aware residency
 
-Status: proposed architecture, with a first dependency-free sector-address planner in `include/roots/storage_address.hpp`. The existing working socket broker and stock llama-server remain the baseline. Nothing in this plan requires patching llama.cpp to resolve an intelligence desire.
+Status: the dependency-free sector planner, socket capability operations, streaming and optional standalone local model host are implemented; full Roots integration remains proposed. The existing working socket broker and stock llama-server remain the baseline. Nothing in this plan requires patching llama.cpp to resolve an intelligence desire.
 
 ## 1. Goal and non-goals
 
@@ -12,12 +12,12 @@ Non-goals: a second engine runtime, mandatory Vulkan/CUDA libraries in Intellige
 
 ```cpp
 auto mind = roots::intelligence::resolve("intelligence.chat");
-mind.prefetch();                    // optional nonblocking intention
+mind.prefetch();                    // currently synchronous readiness/load
 auto answer = mind->think("What is intelligence?");
 auto state = mind.residency_status();
 ```
 
-Additional operations: resolve, think, prefetch, retain (bounded lease), release, location, model_identity, storage_extents and residency_status. These are proposals, not implemented API names. A preferred model, local/remote permission and deadline are policy constraints, not raw paths or IP addresses. Exact identity/session requirements must fail rather than silently substitute an incompatible model.
+Implemented socket operations: resolve, think, stream, prefetch and residency_status. Retain/release, location, model_identity and storage_extents remain proposals. A preferred model, local/remote permission and deadline are policy constraints, not raw paths or IP addresses. Exact identity/session requirements must fail rather than silently substitute an incompatible model.
 
 ## 3. Integration with Roots (Windows host owns execution)
 
@@ -87,8 +87,8 @@ bool compatible = roots::storage::plan({4224, 8000}, 16384, 4096,
 ## 6. Implementation sequence and acceptance
 
 1. **Address primitives (first slice):** portable checked sector planner, compile-time and runtime tests. No changes to live inference.
-2. **Capability pointer and versioned broker contract:** preserve v1, add resolve/prefetch/think/status, unique request and session IDs, deadline and authorization. Test stock server and mock host.
-3. **Roots host adapter:** route needs through existing mappings and desires, integrate Astro leases and process supervision; attach only to verified provider identities, never kill unrelated processes. Validate repeated requests, concurrent load coalescing, model replacement, failure recovery and explicit remote policy.
+2. **Capability pointer and broker contract:** implemented Unix-socket operation codes for resolve/prefetch/think/status and streaming with v1 preserved. Unique request/session IDs, explicit deadline and full Roots authorization remain future work.
+3. **Roots host adapter:** standalone authenticated loopback prototype now starts/reuses/replaces stock models with a per-request lease and idle retention. Actual Roots mappings/desires and Astro admission integration remain future work; never kill unrelated processes. Validate repeated requests, concurrent load coalescing, model replacement, failure recovery and explicit remote policy.
 4. **Persistent GGUF index:** content identity and exact/extent size distinction, atomic rebuild, validated reopen; measure overhead versus ordinary GGUF parse.
 5. **Optional Windows geometry/transfer module:** normal file handles, aligned sector plans, bounded queues and fallback. Use the existing working stock CUDA/Vulkan backend unless adapter qualification passes.
 6. **Optional GPU allocation adapter:** actual engine-owned mapping, per-generation opaque handles, exclusive load scope, byte readback and synchronization. Benchmark ordinary mmap vs buffered mapped reads vs unbuffered mapped reads with cold/warm cache clearly distinguished.

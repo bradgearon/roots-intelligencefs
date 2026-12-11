@@ -13,9 +13,9 @@ with tempfile.TemporaryDirectory(prefix='roots-socket-') as directory:
             time.sleep(.02)
         else: raise RuntimeError('broker not ready')
         for text in ['hello', 'こんにちは', 'x'*65530]:
-            result = subprocess.run([client, text], env=env, capture_output=True, timeout=10, check=True)
+            result = subprocess.run([client, '--buffered', text], env=env, capture_output=True, timeout=10, check=True)
             assert result.stdout == ('echo: '+text+'\n').encode()
-        result = subprocess.run([client, 'x'*65531], env=env, capture_output=True, timeout=10)
+        result = subprocess.run([client, '--buffered', 'x'*65531], env=env, capture_output=True, timeout=10)
         assert result.returncode != 0, 'oversize response accepted'
     finally:
         if proc.poll() is None:

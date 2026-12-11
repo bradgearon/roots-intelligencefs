@@ -48,7 +48,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
                 else:
                     raise RuntimeError("broker not ready")
                 def call(prompt):
-                    return subprocess.run([client, prompt], env=env, capture_output=True, timeout=10)
+                    return subprocess.run([client, '--buffered', prompt], env=env, capture_output=True, timeout=10)
                 first = call("こんにちは")
                 assert first.returncode == 0 and first.stdout.decode() == "answer: こんにちは\n"
                 failed = call("reset")

@@ -1,0 +1,18 @@
+{
+  "engine_port": 18083,
+  "idle_seconds": 300,
+  "load_timeout": 90,
+  "request_timeout": 120,
+  "models": {
+    "gemma-e4b": {
+      "engine": "U:\\path\\to\\unmodified\\llama-server.exe",
+      "weights": "U:\\six-stars-solution-2\\models\\llm\\gemma-4-E4B-it-Q6_K.gguf",
+      "gpu_layers": 999,
+      "context": 4096
+    }
+  },
+  "needs": {
+    "intelligence.chat": "gemma-e4b",
+    "intelligence.cognitive": "gemma-e4b"
+  }
+}
