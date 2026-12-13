@@ -313,7 +313,8 @@ struct ranf_context {
 extern "C" {
 uint32_t ranf_abi_version(void) { return 1; }
 int ranf_create(uint32_t backend, ranf_context** out) {
-    if (!out) return RANF_INVALID; *out=nullptr;
+    if (!out) return RANF_INVALID;
+    *out=nullptr;
     return api([&] {
         auto ctx=std::make_unique<ranf_context>(); ctx->caps.backend=backend;
         if (backend==RANF_CPU) {
@@ -343,7 +344,8 @@ int ranf_get_caps(ranf_context* c, ranf_caps* out) {
     return api([&] { require(c && out); *out=c->caps; });
 }
 int ranf_alloc(ranf_context* c,uint32_t n,ranf_handle* out) {
-    if (!out) return RANF_INVALID; *out=0;
+    if (!out) return RANF_INVALID;
+    *out=0;
     return api([&] {
         require(c && n); c->ready();
         uint64_t bytes=uint64_t(n)*4;
@@ -361,7 +363,8 @@ int ranf_release(ranf_context* c,ranf_handle h) {
         require(!b.mapped && !b.refs,RANF_BUSY); c->ready(); c->buffers.erase(h); });
 }
 int ranf_map(ranf_context* c,ranf_handle h,float** out) {
-    if (!out) return RANF_INVALID; *out=nullptr;
+    if (!out) return RANF_INVALID;
+    *out=nullptr;
     return api([&] {
         require(c); c->ready(); auto& b=c->buffer(h); require(!b.mapped,RANF_BUSY);
 #ifdef RANF_VK
@@ -380,7 +383,8 @@ int ranf_unmap(ranf_context* c,ranf_handle h) {
     });
 }
 int ranf_compile(ranf_context* c,ranf_handle h,const ranf_op* ops,uint32_t n,ranf_handle* out) {
-    if (!out) return RANF_INVALID; *out=0;
+    if (!out) return RANF_INVALID;
+    *out=0;
     return api([&] {
         require(c && ops && n && n<=max_ops); c->ready(); auto& b=c->buffer(h);
         require(!b.mapped,RANF_BUSY); require(uint64_t(b.count)*n<=max_work);
@@ -395,7 +399,8 @@ int ranf_compile(ranf_context* c,ranf_handle h,const ranf_op* ops,uint32_t n,ran
     });
 }
 int ranf_execute(ranf_context* c,ranf_handle h,ranf_stats* out) {
-    if (!out) return RANF_INVALID; *out={};
+    if (!out) return RANF_INVALID;
+    *out={};
     return api([&] {
         require(c); c->ready(); auto& p=c->program(h);
         require(!p.buffer->mapped,RANF_BUSY);
